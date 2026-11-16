@@ -200,7 +200,8 @@ strike(St, Spec, Slot, SlotBeats, AnchorUs, BeatAtAnchor, Tempo, Acc) ->
       fun(Hit, Acc1) ->
           StartBeat = Slot * SlotBeats + maps:get(at, Hit) * SlotBeats,
           StartUs = AnchorUs + (StartBeat - BeatAtAnchor) * 60000000.0 / Tempo,
-          DurMs = max(20.0, maps:get(len, Hit) * SlotMs * 0.9),
+          %% a chord sounds nine tenths of its slot; a clip's note, its own length
+          DurMs = max(20.0, maps:get(gate, Hit) * SlotMs),
           Notes = array:to_list(maps:get(notes, Hit)),
           Vel = maps:get(velocity, Hit),   % `# vel`, else the card's own (90)
           {_, Acc2} = lists:foldl(

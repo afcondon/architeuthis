@@ -12,6 +12,7 @@
 -export([take/3, parse/3]).
 
 -define(PREFIX, "vetula/progression/").
+-define(CLIP_PREFIX, "vetula/clip/").
 
 %% A stage object written (or, with null, deleted): `{changed, Progs1}` when
 %% it is a progression, else `same`.
@@ -20,6 +21,12 @@ take(<<?PREFIX, Name/binary>>, null, Progs) when Name =/= <<>> ->
 take(<<?PREFIX, Name/binary>>, Text, Progs) when Name =/= <<>> ->
     %% its chords and, if it was tapped in, their lengths in beats
     {changed, Progs#{Name => 'reef_vetula_lepidoptera@ps':readStaged(Text)}};
+%% a clip Vetula staged (`vetula/clip/<name>`), kept beside the progressions
+%% under the name a card's source says (`clip:<name>`)
+take(<<?CLIP_PREFIX, Name/binary>>, null, Progs) when Name =/= <<>> ->
+    {changed, maps:remove(<<"clip:", Name/binary>>, Progs)};
+take(<<?CLIP_PREFIX, Name/binary>>, Text, Progs) when Name =/= <<>> ->
+    {changed, Progs#{<<"clip:", Name/binary>> => 'reef_vetula_lepidoptera@ps':readStagedClip(Name, Text)}};
 take(_, _, _) ->
     same.
 
