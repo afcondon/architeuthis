@@ -23,6 +23,7 @@ import Test.UtilSpec (runUtilTests)
 import Test.VetulaSpec (runVetulaTests)
 import Test.VetulaVoicingSpec (runVetulaVoicingTests)
 import Test.VetulaPatternSpec (runVetulaPatternTests)
+import Test.VetulaHarmonySpec (runVetulaHarmonyTests)
 import Data.Array as Array
 import Data.Maybe (Maybe(..))
 import Data.String (joinWith)
@@ -207,6 +208,9 @@ main = do
 
   -- Run Tidal.Vetula.Pattern tests (task #155 / V-D)
   runVetulaPatternTests
+
+  -- Vetula's harmony text vs its clock, sampled by Littorina (from Triggerfish)
+  runVetulaHarmonyTests
 
   log ""
   log "=== All tests completed ==="
