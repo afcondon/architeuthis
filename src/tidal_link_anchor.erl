@@ -32,7 +32,7 @@
 %% test/tidal_link_anchor_tests.erl replays the conformance vectors against
 %% (binnacle/conformance/LINK-ANCHOR.md is the declaration).
 -export([decode/1, beat_from/2, is_fresh/1, format_anchor/4,
-         decode_peers/1, format_link/2, es9_refused/1, continuo_refused/1]).
+         decode_peers/1, format_link/2, es9_refused/1]).
 
 -define(DEFAULT_PORT, 57121).
 -define(NAME, ?MODULE).
@@ -358,8 +358,8 @@ format_link(Peers, Counts) ->
                                           end])
           || {Name, N} <- Counts]]).
 
-%% es9-daemon's and Continuo's refusal counts, asked of their control
-%% sockets at most every five seconds, from a process of its own so the
+%% es9-daemon's refusal count, asked of its control socket at most every
+%% five seconds (Continuo's too, until it was removed 2026-12-14), from a process of its own so the
 %% anchor loop never waits on a socket.
 -define(DAEMON_ASK_US, 5000000).
 ask_daemons(State) ->
@@ -372,8 +372,7 @@ ask_daemons(State) ->
             Self = self(),
             spawn(fun() ->
                 Self ! {daemons_refused,
-                        [{'es9-daemon', es9_refused(ask(".es9/control.sock", "link"))},
-                         {continuo, continuo_refused(ask(".continuo/control.sock", "status"))}]}
+                        [{'es9-daemon', es9_refused(ask(".es9/control.sock", "link"))}]}
             end),
             State#{asking => true, asked_us => NowUs}
     end.
@@ -400,14 +399,6 @@ es9_refused({ok, Reply}) ->
         _ -> unknown
     end;
 es9_refused(_) -> unknown.
-
-%% Continuo's `status` is JSON with `"anchorsRefused": N`.
-continuo_refused({ok, Reply}) ->
-    case re:run(Reply, "\"anchorsRefused\": *([0-9]+)", [{capture, all_but_first, binary}]) of
-        {match, [N]} -> binary_to_integer(N);
-        _ -> unknown
-    end;
-continuo_refused(_) -> unknown.
 
 %% Diaphus's `/link/peers ,i n`, as binnacle/conformance/LINK-PEERS.md
 %% declares it and `make test-erl` holds it:

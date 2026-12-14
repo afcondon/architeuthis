@@ -126,11 +126,10 @@ peers_test_() ->
      ?_assertEqual(refuse, tidal_link_anchor:decode_peers(Peers(-1))),
      ?_assertEqual(other, tidal_link_anchor:decode(Peers(3))),
      ?_assertEqual(refuse, tidal_link_anchor:decode_peers(<<"/link/peers", 0, ",f", 0, 0, 0:32>>)),
-     ?_assertEqual(<<"link 2 architeuthis=0 es9-daemon=- continuo=3">>,
-                   tidal_link_anchor:format_link(2, [{architeuthis, 0}, {'es9-daemon', unknown}, {continuo, 3}])),
+     ?_assertEqual(<<"link 2 architeuthis=0 es9-daemon=- diaphus=3">>,
+                   tidal_link_anchor:format_link(2, [{architeuthis, 0}, {'es9-daemon', unknown}, {diaphus, 3}])),
      ?_assertEqual(0, tidal_link_anchor:es9_refused({ok, <<"OK locked snaps 14 latency-ms 0.00 origin 0 refused 0\n">>})),
-     ?_assertEqual(unknown, tidal_link_anchor:es9_refused({error, enoent})),
-     ?_assertEqual(2, tidal_link_anchor:continuo_refused({ok, <<"{\"anchors\": 9, \"anchorsRefused\": 2, \"x\": 1}">>}))].
+     ?_assertEqual(unknown, tidal_link_anchor:es9_refused({error, enoent}))].
 
 %% The /link/peers conformance vectors (binnacle/conformance/LINK-PEERS.md).
 %% Not finding the file is a failure, not a skip.
