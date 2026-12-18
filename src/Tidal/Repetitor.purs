@@ -3,10 +3,12 @@
 -- | Tidal.Balistes; second member of the vmod family per memory
 -- | `project_beam_native_virtual_modules`.
 -- |
--- | Engine: 14 named African / Indian / Caribbean rhythm patterns,
--- | each four parallel bit-arrays of equal length (M, C1, C2, C3).
+-- | Engine: named rhythm patterns from a library module, each four
+-- | parallel bit-arrays of equal length (M, C1, C2, C3).
 -- | Each row is phase-shifted by a per-row offset (knob equivalent).
--- | At zero offsets, reproduces the patterns printed in the ZR manual.
+-- | No library is bundled: the 14 patterns transcribed from the ZR
+-- | manual were removed 2026-12-18, so a library must be built
+-- | (tools/build-repetitor-library.py) before a voice will start.
 -- | Offset semantics confirmed against rig MIDI capture 2026-05-19 —
 -- | hits stay locked to M-cycle boundaries, no drift / polyrhythm-
 -- | from-shortening; offset shifts each row's own pattern.
@@ -14,11 +16,11 @@
 -- | A typed Session-level binding looks like:
 -- |
 -- |     kit :: Repetitor "kit"
--- |     kit = repetitor fh2qd 10 "zr_african" "King 1"
+-- |     kit = repetitor fh2qd 10 "<bank>" "<pattern>"
 -- |
 -- | …or with offsets:
 -- |
--- |     kit = (repetitor fh2qd 10 "zr_african" "King 1")
+-- |     kit = (repetitor fh2qd 10 "<bank>" "<pattern>")
 -- |       { config { offsetC1 = pure 5, offsetC2 = pure 3 } }
 -- |
 -- | All four offset slots are `Pattern Int`.  Static values are
@@ -113,8 +115,8 @@ data Repetitor (s :: Symbol)
       , vel           :: Int
       , durMs         :: Int
       , stepsPerCycle :: Int    -- 4 = one step per beat in 4/4
-      , library       :: String -- e.g. "zr_african"
-      , patternSlug   :: String -- e.g. "King 1" (case-insensitive lookup)
+      , library       :: String -- a bank, repetitor_library_<bank>
+      , patternSlug   :: String -- a pattern name (case-insensitive lookup)
       , config        :: RepetitorConfig
       }
 
@@ -130,8 +132,8 @@ repetitor
   :: forall s
    . MidiDevice
   -> Int        -- ^ MIDI channel 1..16
-  -> String     -- ^ library name, e.g. "zr_african"
-  -> String     -- ^ pattern name, e.g. "King 1"
+  -> String     -- ^ library (bank) name
+  -> String     -- ^ pattern name
   -> Repetitor s
 repetitor dev ch lib slug = RepetitorBinding
   { device: dev

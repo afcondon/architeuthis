@@ -9,7 +9,7 @@ bit-arrays of `length` cells (0 or 1).
 
 Run from repo root:
 
-    python3 tools/build-repetitor-library.py zr_african
+    python3 tools/build-repetitor-library.py <bank>
 
 The output Erlang module is named `repetitor_library_<bank>` and the bank
 identifier is the json filename minus `.json`.

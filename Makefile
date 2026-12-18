@@ -89,9 +89,6 @@ erl-quick:
 	@erlc -disable-feature maybe_expr -o ebin src/tidal_control_bus.erl
 	@erlc -disable-feature maybe_expr -o ebin src/tidal_scale_bus.erl
 	@erlc -disable-feature maybe_expr -o ebin src/tidal_yarns_state.erl
-	@erlc -disable-feature maybe_expr -o ebin src/balistes_voice_sup.erl
-	@erlc -disable-feature maybe_expr -o ebin src/balistes_voice.erl
-	@erlc -disable-feature maybe_expr -o ebin src/repetitor_library_zr_african.erl
 	@erlc -disable-feature maybe_expr -o ebin src/repetitor_engine.erl
 	@erlc -disable-feature maybe_expr -o ebin src/repetitor_voice_sup.erl
 	@erlc -disable-feature maybe_expr -o ebin src/repetitor_voice.erl

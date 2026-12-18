@@ -4,8 +4,8 @@
 -- | It is timed exactly as `d1`..`d16` are (`Tidal.DirtVoice.onsetsUntil`),
 -- | but where a `d` stream sends each event to SuperDirt, this one turns each
 -- | into a hit on a lane of the drum kit (`Reef.Balistes.Kit`), and the rig
--- | plays the hit through the drum routing table, as it plays Balistes' Grids
--- | and Rhythm: Ableton's drum rack, the FH-2 gates, a Rample, a sample voice.
+-- | plays the hit through the drum routing table, as it plays Balistes'
+-- | rhythms: Ableton's drum rack, the FH-2 gates, a Rample, a sample voice.
 -- |
 -- | How an event becomes a hit:
 -- |

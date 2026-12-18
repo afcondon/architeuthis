@@ -5,10 +5,6 @@
 -- | `odonus/patch/<word>`; the word is `Reef.Word`'s). Balistes plays a
 -- | beat from the top as its word's event begins; Odonus recalls a patch.
 -- |
--- | A word may equally be a Grids beat Balistes saved by name, which runs the
--- | Grids engine from that point, carrying on where it left off each time it
--- | comes round (`reef_balistes_voice`).
--- |
 -- | Read as Tidal reads `s` (words, `~` for a rest, all the mini-notation),
 -- | with Littorina, by `reef_balistes_voice`, which samples it every sixteenth
 -- | (a cycle a bar). A word plays its rhythm from the top when its event
@@ -20,14 +16,13 @@ module Tidal.Named
   , fillSampler
   , wordsIn
   , stageRhythm
-  , stageGrids
   , recallPatch
   ) where
 
 import Prelude
 
 import Data.Array (head, mapMaybe, nub, range)
-import Data.Either (Either(..), hush)
+import Data.Either (Either(..))
 import Data.Maybe (Maybe(..), maybe)
 import Data.Array as Array
 import Data.String as Str
@@ -37,8 +32,6 @@ import Haskell.Rational as Rational
 import Reef.Balistes.Fixed (FixedPattern)
 import Reef.Balistes.Lepidoptera (parsePattern)
 import Reef.Balistes.Pattern (toWire)
-import Reef.Balistes.Protocol (decodeBalSim)
-import Reef.Balistes.Sim (BalSim)
 import Reef.Input (Input(..))
 import Tidal.Eval.Interpret (tpatToPattern)
 import Tidal.Parse.Haskell (Vocable(..))
@@ -98,7 +91,3 @@ stageRhythm text = map toWire (parsePattern text)
 recallPatch :: String -> Input
 recallPatch text = RecallPatch text
 
--- | A Grids beat's stage text (`grids ` and its engine state, as
--- | `Triggerfish.Balistes.Stage` writes it): the state it plays from.
-stageGrids :: String -> Maybe BalSim
-stageGrids text = Str.stripPrefix (Str.Pattern "grids ") text >>= (hush <<< decodeBalSim)

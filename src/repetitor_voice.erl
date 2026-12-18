@@ -27,8 +27,8 @@
 %% per beat (assuming 4/4 cycle = 4 beats).  Mirrors the hardware
 %% ZR, where the BEAT input clocks one pattern step per pulse — a
 %% beat is a beat.  Pattern length then determines how many cycles
-%% before the pattern repeats: King 1 (length 12) spans 3 cycles,
-%% Chachar (length 32) spans 8.  Pattern lengths != cycle length
+%% before the pattern repeats: a length-12 pattern spans 3 cycles, a
+%% length-32 one 8.  Pattern lengths != cycle length
 %% are the *point* — the engine plays polyrhythmically against the
 %% bar by construction.  Override via the `steps_per_cycle` config
 %% key (e.g. 2 for half-note clocking, 8 for eighth-note clocking).
@@ -49,7 +49,7 @@
     dur_ms         :: 1..2000,
     steps_per_cycle :: pos_integer(),
     %% Engine config.
-    library_mod    :: module(),       % e.g. repetitor_library_zr_african
+    library_mod    :: module(),       % repetitor_library_<bank>
     pattern_slug   :: atom() | binary(),  % atom key or binary name
     cfg            :: term(),         % opaque PS RepetitorConfig — per-step FFI
     %% Static fallback offsets (used when cfg is undefined).
@@ -82,7 +82,11 @@
 %%   vel              :: 0..127 (default 100)
 %%   dur_ms           :: integer (default 30)
 %%   steps_per_cycle  :: pos_integer (default 16)
-%%   library_mod      :: atom — module name like repetitor_library_zr_african
+%%   library_mod      :: atom — module name, repetitor_library_<bank>, as
+%%                       tools/build-repetitor-library.py makes one.  No
+%%                       library is bundled (the ZR manual transcriptions
+%%                       were removed 2026-12-18), so until one is built the
+%%                       voice refuses to start (see init/1).
 %%   pattern_slug     :: atom — pattern key in that library
 %%   offsets          :: #{m, c1, c2, c3 => Int} (defaults 0)
 start_link(Name, Config) when is_atom(Name); is_binary(Name) ->
@@ -113,7 +117,27 @@ init({Name, Config}) ->
     {ok, Sock} = gen_udp:open(0, [binary]),
     LibMod = maps:get(library_mod, Config),
     Slug   = maps:get(pattern_slug, Config),
-    {ok, Pat} = LibMod:pattern(Slug),
+    case lookup_pattern(LibMod, Slug) of
+        {ok, Pat} -> init_state(Name, Config, Sock, LibMod, Slug, Pat);
+        {error, Why} ->
+            gen_udp:close(Sock),
+            tidal_log:info("repetitor_voice ~p not started: ~p~n", [Name, Why]),
+            {stop, Why}
+    end.
+
+%% A pattern from a library module, or why there is none: the module is not
+%% there (no library is bundled), or it has no pattern by that name.
+lookup_pattern(LibMod, Slug) ->
+    case code:ensure_loaded(LibMod) of
+        {module, LibMod} ->
+            case catch LibMod:pattern(Slug) of
+                {ok, Pat} -> {ok, Pat};
+                _ -> {error, {no_pattern, LibMod, Slug}}
+            end;
+        _ -> {error, {no_library, LibMod}}
+    end.
+
+init_state(Name, Config, Sock, LibMod, Slug, Pat) ->
     State = #st{
         name            = Name,
         port_name       = ensure_binary(maps:get(port_name, Config)),
@@ -164,8 +188,13 @@ handle_cast({set_config, Cfg}, State) ->
     NewPat = case NewSlug =:= State#st.pattern_slug of
         true  -> State#st.pattern;
         false ->
-            {ok, P} = (State#st.library_mod):pattern(NewSlug),
-            P
+            case lookup_pattern(State#st.library_mod, NewSlug) of
+                {ok, P} -> P;
+                {error, Why} ->
+                    tidal_log:info("repetitor_voice ~p kept its pattern: ~p~n",
+                                   [State#st.name, Why]),
+                    State#st.pattern
+            end
     end,
     NewCfg = maps:get(cfg, Cfg, State#st.cfg),
     NewOffsets = case maps:get(offsets, Cfg, undefined) of

@@ -1,26 +1,24 @@
-%% @doc reef_balistes_voice — a Balistes (Grids) drum voice on the BEAM, driven by
-%% the shared reef engine and LOCKED to the Ableton Link clock. The Balistes
+%% @doc reef_balistes_voice — the Balistes drum voice on the BEAM, driven by
+%% the shared reef render and LOCKED to the Ableton Link clock. The Balistes
 %% analogue of reef_voice: same clock-locked beat-grid walk (a port of
-%% Binnacle.Scheduler), but it runs the shared `reef_balistes_sim@ps` — stepBal
-%% (the Grids engine tick) then renderStep (the open-hat / note / Dilla-push /
-%% ratchet / accent decision) — the EXACT code the Triggerfish frontend runs, so
-%% the browser (ch 10) and the rig co-simulate byte-for-byte.
+%% Binnacle.Scheduler), but it plays a rhythm through the shared
+%% `reef_balistes_fixed@ps` renderFixedFill — the EXACT code the Triggerfish
+%% frontend runs, so the browser and the rig play it byte-for-byte.
 %%
 %% Each poll reads the current absolute Link beat from tidal_link_anchor and walks
 %% a lookahead grid: step S lands on beat `S * StepBeats`, tick index
 %% `trunc(beat / StepBeats)`. The frontend derives ITS tick index the same way from
-%% the same anchor, so both agree on "step N" for free. The handoff is
-%% phase-aligned (start_sim_at_json holds the pushed state until absolute step N),
-%% removing the ~1-beat flam #57 fixed for Odonus.
+%% the same anchor, so both agree on "step N" for free. A rhythm is a pure
+%% function of the absolute step, so no handoff phase-hold is needed.
 %%
-%% Unlike reef_voice there is no gen/seed/tickChord — the Grids engine is a pure
-%% per-step function of the pushed BalSim (x/y/densities/randomness + the RNG state
-%% that reseeds perturbations at each 32-step pattern start). Emit is on ONE channel
-%% (drums), with ratchet subdivision + per-lane Dilla push applied per event exactly
-%% as the frontend's emitHit does.
+%% Two modes: `fixed` (a pushed rhythm, `balistes-fixed`) and `named` (a
+%% `balistes $ "<a b>"` line, its rhythms read off the stage). The Grids engine
+%% that was a third mode was removed 2026-12-18 (it was a port of Mutable
+%% Instruments' GPL firmware, and Balistes is now the rhythms alone). Each hit is
+%% sent where the routing table says, with ratchet subdivision applied per event
+%% exactly as the frontend's emitHit does.
 -module(reef_balistes_voice).
--export([start/0, start/2, start_sim_json/3, start_sim_at_json/4,
-         start_fixed_json/3, start_named/1, stop/0, loop/1,
+-export([start_fixed_json/3, start_named/1, stop/0, loop/1,
          set_routing_json/1, routing/0, play_hit/6, set_mutes/1, set_fill/1, set_fill_pattern/1]).
 
 %% Scheduler poll interval (ms). Timing is absolute (WallUs from the anchor), so
@@ -44,8 +42,6 @@
 -define(MUTES_KEY, {?MODULE, mutes}).
 -define(FILL_KEY, {?MODULE, fill}).
 -define(FILL_PAT_KEY, {?MODULE, fill_pattern}).
-
-start() -> start(?DEFAULT_CHANNEL, ?STEP_BEATS).
 
 %% The drum routing table, pushed by the browser (`balistes-routing <json>`,
 %% Reef.Routing's wire form): per canonKit lane, the legs to send each hit
@@ -117,47 +113,7 @@ fill_shown(Step, St) ->
             St#{fill_shown => Now}
     end.
 
-%% Hardcoded defaultBalSim (the neutral Grids start), for a standalone smoke test.
-start(Channel, StepBeats) ->
-    do_start('reef_balistes_sim@ps':defaultBalSim(), Channel, StepBeats).
-
-%% Start from a JSON-encoded BalSim — the Balistes handoff (Reef.Balistes.Protocol).
-%% Snaps to the current clock step (legacy / non-aligned). The WS `balistes-sim` verb.
-start_sim_json(Json, Channel, StepBeats) ->
-    case 'reef_balistes_protocol@ps':decodeBalSim(ensure_bin(Json)) of
-        {right, Bal}  -> do_start(Bal, Channel, StepBeats);
-        {left, Errs}  -> {error, {decode, Errs}}
-    end.
-
-%% Phase-aligned handoff (bakes in the Odonus #57 fix from the start): hold the
-%% pushed BalSim until absolute model step N (the frontend's nextModelStep — the step
-%% it will next play from exactly this state). Seed last_step = N-1 so the voice's
-%% first emitted step is N, on the SAME absolute step the frontend plays it. The WS
-%% `balistes-sim-at <step> <beats> <json>` verb.
-start_sim_at_json(Json, Channel, StepBeats, N) ->
-    case 'reef_balistes_protocol@ps':decodeBalSim(ensure_bin(Json)) of
-        {right, Bal}  -> do_start_at(Bal, Channel, StepBeats, N - 1);
-        {left, Errs}  -> {error, {decode, Errs}}
-    end.
-
-do_start(Bal, Channel, StepBeats) -> do_start_at(Bal, Channel, StepBeats, -1).
-
-%% Replace any running voice, then spawn a fresh clock-locked one. The UDP socket is
-%% opened INSIDE the spawned loop so it's owned by (and lives as long as) the loop.
-%% LastStep seeds last_step: -1 snaps to the current clock step on the first poll;
-%% N-1 holds the state for absolute step N (the phase-aligned path).
-do_start_at(Bal, Channel, StepBeats, LastStep) ->
-    stop(),
-    Pid = spawn(fun() ->
-        {ok, Sock} = gen_udp:open(0, [binary]),
-        erlang:send_after(?POLL_MS, self(), poll),
-        loop(#{ socket => Sock, channel => Channel, step_beats => StepBeats,
-                mode => grids, bal => Bal, last_step => LastStep, pending => [] })
-    end),
-    catch register(reef_balistes_voice, Pid),
-    {ok, Pid}.
-
-%% Start from a JSON-encoded FixedPattern — the fixed-rhythm handoff (AFixed mode).
+%% Start from a JSON-encoded FixedPattern — the fixed-rhythm handoff.
 %% A fixed rhythm is a pure function of the absolute step (no state, no seed), so it
 %% snaps to the current clock step and needs no phase-hold: both runtimes read the
 %% same Link step and agree. The WS `balistes-fixed <json>` verb.
@@ -166,7 +122,7 @@ start_fixed_json(Json, Channel, StepBeats) ->
         {right, Pat} ->
             case whereis(reef_balistes_voice) of
                 Pid when is_pid(Pid) ->
-                    %% A voice is already running (fixed OR grids): swap the pattern in
+                    %% A voice is already running (fixed OR named): swap the pattern in
                     %% place — cheap, seamless, and this is the live-edit path (every
                     %% cell/velocity/condition edit re-pushes).
                     Pid ! {set_pattern, Pat},
@@ -176,7 +132,7 @@ start_fixed_json(Json, Channel, StepBeats) ->
                         {ok, Sock} = gen_udp:open(0, [binary]),
                         erlang:send_after(?POLL_MS, self(), poll),
                         loop(#{ socket => Sock, channel => Channel, step_beats => StepBeats,
-                                                mode => fixed, pattern => Pat, last_step => -1, pending => [] })
+                                mode => fixed, pattern => Pat, last_step => -1 })
                     end),
                     catch register(reef_balistes_voice, NewPid),
                     {ok, NewPid}
@@ -203,7 +159,7 @@ start_named(Src) ->
                         erlang:send_after(?POLL_MS, self(), poll),
                         loop(#{ socket => Sock, channel => ?DEFAULT_CHANNEL, step_beats => ?STEP_BEATS,
                                 mode => named, sampler => Sampler, rhythms => #{},
-                                shown => none, last_step => -1, pending => [] })
+                                shown => none, last_step => -1 })
                     end),
                     catch register(reef_balistes_voice, NewPid),
                     {ok, NewPid}
@@ -228,13 +184,6 @@ loop(St) ->
     receive
         stop ->
             gen_udp:close(maps:get(socket, St));
-        {apply_input, Tick, Input} ->
-            %% Lockstep live edit: buffer a tick-tagged BInput broadcast from the
-            %% frontend; drain applies it before stepping the matching model step, so
-            %% both runtimes evolve identically through the edit. `Input` is an opaque
-            %% reef_balistes_input@ps term — we never inspect it, only apply it.
-            Pending = maps:get(pending, St),
-            loop(St#{pending => Pending ++ [{Tick, Input}]});
         {set_named, Sampler} ->
             %% A new `balistes $` line: the pattern of names swapped in place,
             %% the rhythms already read kept.
@@ -242,9 +191,9 @@ loop(St) ->
                      shown => none});
         {set_pattern, Pat} ->
             %% Live fixed-rhythm edit: swap the pattern IN PLACE (keeping the socket +
-            %% last_step, so no restart / audio gap). Also switches a running Grids
-            %% voice to fixed mode — a fixed rhythm is a pure function of the absolute
-            %% step, so it picks up seamlessly on the next step.
+            %% last_step, so no restart / audio gap). Also switches a named voice to
+            %% fixed mode — a fixed rhythm is a pure function of the absolute step, so
+            %% it picks up seamlessly on the next step.
             loop(St#{mode => fixed, pattern => Pat});
         poll ->
             St2 = tick(St),
@@ -276,8 +225,8 @@ tick(St) ->
             St
     end.
 
-%% Emit each step within the horizon, advancing the shared Grids engine and
-%% scheduling its notes at the step's anchor-derived wall time.
+%% Emit each step within the horizon, scheduling its hits at the step's
+%% anchor-derived wall time.
 drain(St, Step, Horizon, AnchorUs, BeatAtAnchor, Tempo) ->
     StepBeats = maps:get(step_beats, St),
     StepBeat = Step * StepBeats,
@@ -302,76 +251,46 @@ drain(St, Step, Horizon, AnchorUs, BeatAtAnchor, Tempo) ->
                     {NEvents, Rhythms, Shown} = named_step(Step, maps:get(sampler, St),
                                                            maps:get(rhythms, St), maps:get(shown, St, none)),
                     lists:foreach(fun(E) -> emit(Sock, E, WallUs, StepMs) end, NEvents),
-                    (fill_shown(Step, St))#{rhythms => Rhythms, shown => Shown, last_step => Step};
-                _ ->
-                    %% Grids: apply any tick-tagged inputs whose step has arrived BEFORE
-                    %% stepping — the same order the frontend applies them, so a deferred
-                    %% edit lands on the same model step on both runtimes. `=<` self-heals
-                    %% inputs buffered while no anchor was fresh. applyBInput is arity-2.
-                    Pending = maps:get(pending, St),
-                    {Due, Keep} = lists:partition(fun({T, _I}) -> T =< Step end, Pending),
-                    Bal0 = lists:foldl(
-                             fun({_T, I}, B) -> 'reef_balistes_input@ps':applyBInput(I, B) end,
-                             maps:get(bal, St), Due),
-                    %% renderStep reads the PRE-step state; stepBal then advances (incl.
-                    %% the 32-step perturbation resample via reef_bits xorshift32).
-                    PlayedStep = maps:get(step, Bal0),
-                    Res = 'reef_balistes_sim@ps':stepBal(Bal0),
-                    Bal1 = maps:get(bal, Res),
-                    Fired = maps:get(fired, Res),
-                    GEvents = array:to_list(
-                                'reef_balistes_sim@ps':renderStep(Bal0, PlayedStep, Fired)),
-                    lists:foreach(fun(E) -> emit(Sock, E, WallUs, StepMs) end, GEvents),
-                    St#{bal => Bal1, last_step => Step, pending => Keep}
+                    (fill_shown(Step, St))#{rhythms => Rhythms, shown => Shown, last_step => Step}
             end,
             drain(St2, Step + 1, Horizon, AnchorUs, BeatAtAnchor, Tempo)
     end.
 
 %% A `balistes $` line's step: the word its pattern gives at sixteenth Step,
-%% and that word's beat. A Rytm rhythm plays from where the word's event
-%% began; a Grids beat steps its own engine once, carrying on from where it
-%% last left off, so it keeps evolving each time its word comes round. Nothing
-%% for a rest, or a word with nothing on the stage.
+%% and that word's rhythm, played from where the word's event began. Nothing
+%% for a rest, or a word with no rhythm on the stage (among them a Grids beat a
+%% page saved there before Grids was removed: its text no longer parses).
 %%
 %% Each event, and each rest, is announced to open pages as it begins (ahead
 %% of its step, by the drain's lookahead), so Balistes can show what is
-%% playing: `balistes-now <step> <word>`, with the engine state a Grids beat
-%% plays on from, or `balistes-now <step> ~` (Triggerfish.Balistes.Follow).
+%% playing: `balistes-now <step> <word>`, or `balistes-now <step> ~`
+%% (Triggerfish.Balistes.Follow).
 named_step(Step, Sampler, Rhythms, Shown) ->
     case Sampler(Step) of
         {just, #{word := Word, start := Start}} ->
             Event = {Word, Start},
             case stage_beat(Word, Rhythms) of
                 {{fixed, Pat}, R1} ->
-                    announce(Step, Event, Shown, <<>>),
+                    announce(Step, Event, Shown),
                     {array:to_list('reef_balistes_fixed@ps':renderFixedFill(fill_at(Step), Pat, Step - Start)), R1, Event};
-                {{grids, Bal0}, R1} ->
-                    announce(Step, Event, Shown,
-                             <<" ", ('reef_balistes_protocol@ps':encodeBalSim(Bal0))/binary>>),
-                    Res = 'reef_balistes_sim@ps':stepBal(Bal0),
-                    Events = array:to_list('reef_balistes_sim@ps':renderStep(
-                                 Bal0, maps:get(step, Bal0), maps:get(fired, Res))),
-                    {Text, _} = maps:get(Word, R1),
-                    {Events, R1#{Word => {Text, {grids, maps:get(bal, Res)}}}, Event};
                 {none, R1} ->
-                    announce(Step, Event, Shown, <<>>),
+                    announce(Step, Event, Shown),
                     {[], R1, Event}
             end;
         _ ->
-            announce(Step, rest, Shown, <<>>),
+            announce(Step, rest, Shown),
             {[], Rhythms, rest}
     end.
 
-announce(_Step, Shown, Shown, _State) -> ok;
-announce(Step, Event, _Shown, State) ->
+announce(_Step, Shown, Shown) -> ok;
+announce(Step, Event, _Shown) ->
     Word = case Event of {W, _} -> W; rest -> <<"~">> end,
     catch tidal_link_anchor:sync_broadcast(
-            <<"balistes-now ", (integer_to_binary(Step))/binary, " ", Word/binary, State/binary>>),
+            <<"balistes-now ", (integer_to_binary(Step))/binary, " ", Word/binary>>),
     ok.
 
-%% A word's beat, read off the stage and parsed again only when its text has
-%% changed since the last step that played it (so a Grids beat's running
-%% engine survives until Balistes saves a different one under that word).
+%% A word's rhythm, read off the stage and parsed again only when its text has
+%% changed since the last step that played it.
 stage_beat(Word, Rhythms) ->
     case tidal_stage:get_text(<<"balistes/rhythm/", Word/binary>>) of
         Text when is_binary(Text) ->
@@ -385,18 +304,14 @@ stage_beat(Word, Rhythms) ->
     end.
 
 parse_beat(Text) ->
-    case 'tidal_named@ps':stageGrids(Text) of
-        {just, Bal} -> {grids, Bal};
-        {nothing} ->
-            case 'tidal_named@ps':stageRhythm(Text) of
-                {just, Pat} -> {fixed, Pat};
-                {nothing} -> none
-            end
+    case 'tidal_named@ps':stageRhythm(Text) of
+        {just, Pat} -> {fixed, Pat};
+        {nothing} -> none
     end.
 
 %% One rendered event → scheduled MIDI. Mirrors the frontend's emitHit: the signed
-%% Dilla push (pushMs) offsets the onset; a ratchet count > 1 subdivides the step
-%% into N retriggers of ~90% gate each. Single channel (drums).
+%% push (pushMs, 0 for a rhythm) offsets the onset; a ratchet count > 1 subdivides
+%% the step into N retriggers of ~90% gate each.
 emit(Sock, E, WallUs, StepMs) ->
     case 'reef_balistes_kit@ps':audible(mutes(), maps:get(note, E)) of
         true -> emit_audible(Sock, E, WallUs, StepMs);

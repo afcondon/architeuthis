@@ -92,25 +92,11 @@ try_parse_prefixed(<<"reef-sim-at ", Rest/binary>>) ->
             end;
         _ -> none
     end;
-try_parse_prefixed(<<"balistes-sim-at ", Rest/binary>>) ->
-    %% balistes-sim-at <step> <beats> <json> — the Balistes phase-aligned lockstep
-    %% HANDOFF: a whole BalSim (Reef.Balistes.Protocol) stamped with the absolute
-    %% model step it's the state for and the model-step length in beats. Mirrors
-    %% reef-sim-at; the voice holds the pushed state until step N so the browser
-    %% and the rig play it on the same absolute step. Two splits
-    %% separate step, beats, and the space-free JSON payload.
-    case binary:split(trim_binary(Rest), <<" ">>) of
-        [StepBin, Rest2] when StepBin =/= <<>> ->
-            case binary:split(Rest2, <<" ">>) of
-                [BeatsBin, Json] when BeatsBin =/= <<>>, Json =/= <<>> ->
-                    case {parse_number(StepBin), parse_number(BeatsBin)} of
-                        {{ok, N}, {ok, Beats}} -> {balistes_sim_at, trunc(N), Beats, Json};
-                        _ -> none
-                    end;
-                _ -> none
-            end;
-        _ -> none
-    end;
+try_parse_prefixed(<<"balistes-sim-at ", _/binary>>) ->
+    %% balistes-sim-at was the Grids engine's handoff; Grids was removed from
+    %% Balistes 2026-12-18. Refused in words (grids_retired), so a page bundle
+    %% from before then gets an answer rather than silence.
+    {grids_retired, <<"balistes-sim-at">>};
 try_parse_prefixed(<<"reef-sim ", Rest/binary>>) ->
     %% reef-sim <json> — the lockstep HANDOFF (P4d): a whole SimState (Odonus +
     %% gen config + Marbles pad + seed) in the Reef.Protocol wire format, so the
@@ -149,11 +135,10 @@ try_parse_prefixed(<<"odonus-routing ", Rest/binary>>) ->
     %% odonus-routing <json> — the heads' routing (Reef.Routing.VoiceRouting):
     %% each head's live legs, from the routing table. Kept across restarts.
     {odonus_routing, trim_binary(Rest)};
-try_parse_prefixed(<<"balistes-input ", Rest/binary>>) ->
-    %% balistes-input <json> — a tick-tagged Balistes gesture (live knob sync):
-    %% {tick, input} in the Reef.Balistes.Protocol wire form, applied on the tagged
-    %% model step so browser and rig evolve identically through the edit.
-    {balistes_input, trim_binary(Rest)};
+try_parse_prefixed(<<"balistes-input ", _/binary>>) ->
+    %% balistes-input was the Grids engine's live knob sync: refused in words,
+    %% as balistes-sim-at is.
+    {grids_retired, <<"balistes-input">>};
 try_parse_prefixed(<<"vetula-perf ", Rest/binary>>) ->
     %% vetula-perf <json> — the Vetula "Performance" handoff: a whole Perf (a saved
     %% chord progression + voices, Reef.Vetula.Protocol wire form) to run on the rig.
@@ -548,13 +533,13 @@ try_parse_prefixed(<<"selene-apply ", Rest/binary>>) ->
             end;
         _ -> none
     end;
-try_parse_prefixed(<<"balistes ", Rest/binary>>) ->
-    %% Calypso ships a balistes cell as a single line `balistes <json>`
-    %% where the JSON envelope has alias / deviceName / channel +
-    %% the seven scalar parameter values.  Same direct-wire pattern
-    %% polysignal uses, but the target is balistes_voice_sup rather
-    %% than fh2-daemon.
-    {balistes, Rest};
+try_parse_prefixed(<<"balistes {", _/binary>>) ->
+    %% `balistes <json>` was Calypso's Grids cell (alias, device, channel and
+    %% the Grids engine's x / y / fills / randomness), which started a
+    %% balistes_voice. Grids was removed 2026-12-18: refused in words, as
+    %% balistes-sim-at is. (Only a JSON object is taken here, so this never
+    %% shadows a `balistes $ …` line.)
+    {grids_retired, <<"balistes <json>">>};
 try_parse_prefixed(<<"kit ", Rest/binary>>) ->
     %% Kit dispatch cell. One form:
     %%
@@ -1037,13 +1022,9 @@ handle_pattern_message(Text, State) ->
             catch reef_voice:stop(),
             {reply, {text, <<"OK: reef-stop">>}, State};
         {balistes_stop} ->
-            %% Per-tab ATLANTIS stop: BOTH kinds of Balistes voice. The lockstep
-            %% singleton (balistes-sim-at / -fixed) AND the named voices
-            %% under balistes_voice_sup that the `balistes <json>` verb starts.
-            %% Before 2026-08-07 this stopped only the singleton, so pressing stop
-            %% on a named voice reported OK and changed nothing.
+            %% Per-tab ATLANTIS stop: the Balistes voice (a pushed rhythm or a
+            %% `balistes $` line).
             catch reef_balistes_voice:stop(),
-            stop_voice_tree(balistes_voice_sup),
             %% A page following a line hears the voice stopped, and drops any bar
             %% the voice announced before stopping (that arrives first, this
             %% after). Not `hushed balistes`, which stops the transports: the
@@ -1105,20 +1086,9 @@ handle_pattern_message(Text, State) ->
                     RB = list_to_binary(io_lib:format("~p", [Reason])),
                     {reply, {text, <<"ERR: reef-sim-at ", RB/binary>>}, State}
             end;
-        {balistes_sim_at, N, Beats, Json} ->
-            %% Balistes phase-aligned handoff: install the model-step grid (Beats)
-            %% and hold the pushed BalSim until absolute step N (the frontend's
-            %% nextModelStep), so browser and rig both emit it on the SAME absolute
-            %% step — the Odonus #57 flam fix, baked in from the start. Drums-always-
-            %% ch-10 convention (2026-07-12): rig plays ch 10, matching the frontend.
-            case reef_balistes_voice:start_sim_at_json(Json, 10, Beats, N) of
-                {ok, _Pid} ->
-                    NB = integer_to_binary(N),
-                    {reply, {text, <<"OK: balistes-sim-at ", NB/binary, " (ch10)">>}, State};
-                {error, Reason} ->
-                    RB = list_to_binary(io_lib:format("~p", [Reason])),
-                    {reply, {text, <<"ERR: balistes-sim-at ", RB/binary>>}, State}
-            end;
+        {grids_retired, Verb} ->
+            {reply, {text, <<"ERR: ", Verb/binary, ": Balistes has no Grids engine any more"
+                             " (removed 2026-12-18); push a rhythm with balistes-fixed">>}, State};
         {balistes_fixed, Json} ->
             %% Fixed-rhythm handoff: play a pushed FixedPattern on ch 10. Stateless, so
             %% the voice just evals renderFixed per absolute step — in lockstep with the
@@ -1172,25 +1142,6 @@ handle_pattern_message(Text, State) ->
                 {error, Reason} ->
                     RB = list_to_binary(io_lib:format("~p", [Reason])),
                     {reply, {text, <<"ERR: odonus-routing ", RB/binary>>}, State}
-            end;
-        {balistes_input, Json} ->
-            %% Balistes live knob sync: decode the tick-tagged BInput with the SAME
-            %% codec the frontend encoded it with (reef_balistes_protocol@ps) and hand
-            %% it to the running Balistes voice, which applies it on the tagged step.
-            case 'reef_balistes_protocol@ps':decodeBTagged(Json) of
-                {right, Tagged} ->
-                    case whereis(reef_balistes_voice) of
-                        undefined ->
-                            {reply, {text, <<"ERR: balistes-input (no balistes voice)">>}, State};
-                        _ ->
-                            reef_balistes_voice ! {apply_input,
-                                                   maps:get(tick, Tagged),
-                                                   maps:get(input, Tagged)},
-                            {reply, {text, <<"OK: balistes-input">>}, State}
-                    end;
-                {left, Errs} ->
-                    RB = list_to_binary(io_lib:format("~p", [Errs])),
-                    {reply, {text, <<"ERR: balistes-input decode ", RB/binary>>}, State}
             end;
         {vetula_perf, Json} ->
             %% Vetula performance handoff: run (or live-swap) the pushed Perf on the
@@ -1415,20 +1366,6 @@ handle_pattern_message(Text, State) ->
                                      " ERR daemon-unreachable: ", ReasonBin/binary>>}
                     end
             end,
-            {reply, Reply, State};
-        {balistes, Json} ->
-            %% Balistes cell: a BEAM-native MI Balistes voice declared
-            %% directly from a Calypso cell.  JSON shape:
-            %%
-            %%   {"alias":"myKit","deviceName":"FH-2","channel":13,
-            %%    "x":128,"y":128,"fillBd":220,"fillSd":100,
-            %%    "fillHh":180,"randomness":32,"mode":0}
-            %%
-            %% Builds a static BalistesConfig (`pure n` per slot) via
-            %% the PS helper and spawns/updates the voice.  For
-            %% richer Pattern-driven slots, declare in Studio.purs
-            %% with `liveIntOr` etc. instead.
-            Reply = apply_balistes_cell(Json),
             {reply, Reply, State};
         {drumkit, Json} ->
             %% Drum-kit apply, synchronous through the fh2-config
@@ -3112,9 +3049,9 @@ fh2_set_envelope(Voice, Output, Channel) ->
     end.
 
 fh2_set_envelope_standalone(Voice, Output, Channel) ->
-    Path = "/Users/afc/work/afc-work/music/expert-sleepers/fh2-config",
+    Path = fh2_config_dir(),
     Cmd = io_lib:format(
-        "cd ~s && spago run -- --set-envelope-with-ccs ~B ~B ~B 2>&1",
+        "cd '~s' && spago run -- --set-envelope-with-ccs ~B ~B ~B 2>&1",
         [Path, Voice, Output, Channel]),
     Output0 = os:cmd(lists:flatten(Cmd)),
     io:format("[fh2-envelope shell-out] voice=~B output=~B ch=~B done~n~ts~n",
@@ -3136,9 +3073,9 @@ fh2_set_gate(Voice, Output, Channel) ->
     end.
 
 fh2_set_gate_standalone(Voice, Output, Channel) ->
-    Path = "/Users/afc/work/afc-work/music/expert-sleepers/fh2-config",
+    Path = fh2_config_dir(),
     Cmd = io_lib:format(
-        "cd ~s && spago run -- --set-gate ~B ~B ~B 2>&1",
+        "cd '~s' && spago run -- --set-gate ~B ~B ~B 2>&1",
         [Path, Voice, Output, Channel]),
     Output0 = os:cmd(lists:flatten(Cmd)),
     io:format("[fh2-gate shell-out] voice=~B output=~B ch=~B done~n~ts~n",
@@ -3165,81 +3102,13 @@ fh2_apply_polysignal(JsonBinary) ->
             fh2_apply_selene_standalone(JsonBinary)
     end.
 
-%% --------------------------------------------------------------------
-%% Balistes cell apply.  Parses the JSON envelope Calypso sends for a
-%% `balistes` cell, builds a static BalistesConfig (`pure n` per slot) via
-%% the PS helper, and either spawns a new voice under balistes_voice_sup
-%% or pushes set_config into the existing one.
-%% --------------------------------------------------------------------
-apply_balistes_cell(JsonBinary) ->
-    try json:decode(JsonBinary) of
-        Map when is_map(Map) ->
-            Alias       = maps:get(<<"alias">>,      Map, undefined),
-            DeviceName  = maps:get(<<"deviceName">>, Map, <<"FH-2">>),
-            Channel     = maps:get(<<"channel">>,    Map, 13),
-            X           = maps:get(<<"x">>,          Map, 128),
-            Y           = maps:get(<<"y">>,          Map, 128),
-            FillBd      = maps:get(<<"fillBd">>,     Map, 128),
-            FillSd      = maps:get(<<"fillSd">>,     Map, 128),
-            FillHh      = maps:get(<<"fillHh">>,     Map, 128),
-            Random      = maps:get(<<"randomness">>, Map, 0),
-            Mode        = maps:get(<<"mode">>,       Map, 0),
-            case Alias of
-                undefined ->
-                    {text, <<"ERR balistes: JSON missing alias field">>};
-                _ ->
-                    Cfg = 'tidal_balistes@ps':mkStaticBalistesConfig(
-                            int_arg(X), int_arg(Y),
-                            int_arg(FillBd), int_arg(FillSd), int_arg(FillHh),
-                            int_arg(Random), int_arg(Mode)),
-                    VoiceConfig = #{
-                        port_name  => DeviceName,
-                        channel    => int_arg(Channel),
-                        note_bd    => 36,
-                        note_sd    => 38,
-                        note_hh    => 42,
-                        vel        => 90,
-                        vel_accent => 127,
-                        dur_ms     => 30,
-                        cfg        => Cfg
-                    },
-                    AliasAtom = binary_to_atom(Alias, utf8),
-                    case balistes_voice_sup:lookup_voice(AliasAtom) of
-                        undefined ->
-                            case balistes_voice_sup:start_voice(AliasAtom, VoiceConfig) of
-                                {ok, _Pid} ->
-                                    {text, iolist_to_binary([
-                                        <<"OK balistes ">>, Alias,
-                                        <<" started on ">>, DeviceName,
-                                        <<" ch">>, integer_to_binary(int_arg(Channel))
-                                    ])};
-                                {error, Reason} ->
-                                    R = list_to_binary(io_lib:format("~p", [Reason])),
-                                    {text, <<"ERR balistes start: ", R/binary>>}
-                            end;
-                        _Pid ->
-                            balistes_voice:set_config(AliasAtom, Cfg),
-                            {text, iolist_to_binary([
-                                <<"OK balistes ">>, Alias, <<" updated">>
-                            ])}
-                    end
-            end;
-        Other ->
-            R = list_to_binary(io_lib:format("~p", [Other])),
-            {text, <<"ERR balistes: JSON not an object: ", R/binary>>}
-    catch
-        Class:What:_ST ->
-            R = list_to_binary(io_lib:format("~p:~p", [Class, What])),
-            {text, <<"ERR balistes: JSON parse failed: ", R/binary>>}
-    end.
-
 %% Coerce a JSON number (integer or float) into an Erlang integer.
 int_arg(N) when is_integer(N) -> N;
 int_arg(N) when is_float(N)   -> trunc(N);
 int_arg(_)                    -> 0.
 
 fh2_apply_selene_standalone(JsonBinary) ->
-    Path = "/Users/afc/work/afc-work/music/expert-sleepers/fh2-config",
+    Path = fh2_config_dir(),
     %% Unique tempfile per call so concurrent fires don't clobber each
     %% other. Erlang's monotonic_time gives us nanosecond granularity.
     TmpFile = lists:flatten(
@@ -3252,7 +3121,7 @@ fh2_apply_selene_standalone(JsonBinary) ->
             erlang:error({selene_tempfile, WriteErr})
     end,
     Cmd = io_lib:format(
-        "cd ~s && spago run -- --apply-polysignal < ~s 2>&1",
+        "cd '~s' && spago run -- --apply-polysignal < ~s 2>&1",
         [Path, TmpFile]),
     Output = os:cmd(lists:flatten(Cmd)),
     file:delete(TmpFile),
@@ -3267,6 +3136,28 @@ fh2_apply_selene_standalone(JsonBinary) ->
             end;
         _ ->
             io:format("[polysignal] output (undecodable):~n~ts~n", [Output])
+    end.
+
+%% Where fh2-config is checked out, for the spago shell-outs above:
+%% $FH2_CONFIG_DIR if set, else its place in the Atlantis layout
+%% (triggerfish's install/manifest.tsv), music/expert-sleepers/fh2-config,
+%% two levels above this repository's root. The root is found from this
+%% module's own .beam (<root>/ebin/), so the answer does not depend on the
+%% working directory.
+fh2_config_dir() ->
+    case os:getenv("FH2_CONFIG_DIR") of
+        false -> filename:join([architeuthis_root(), "..", "..",
+                                "expert-sleepers", "fh2-config"]);
+        Dir -> Dir
+    end.
+
+architeuthis_root() ->
+    case code:which(?MODULE) of
+        Beam when is_list(Beam) ->
+            filename:dirname(filename:dirname(filename:absname(Beam)));
+        _ ->
+            {ok, Cwd} = file:get_cwd(),
+            Cwd
     end.
 
 %% --- fh2-config daemon client ---------------------------------------
@@ -4441,10 +4332,10 @@ daemon_call(SockPath, Command) ->
 %% Per-machine voice trees
 %% =========================================================================
 %%
-%% The four voice supervisors started by purerl_tidal_sup fall into two
+%% The voice supervisors started by purerl_tidal_sup fall into two
 %% groups. `tidal_voice_sup` (patterns, cleared by hush_all) and
 %% `odonus_voice_sup` (engines that keep advancing behind a hush flag) each
-%% have their own semantics and are handled inline. The remaining two share
+%% have their own semantics and are handled inline. The rest share
 %% one interface — start_voice/2, stop_voice/1, which_voices/0,
 %% lookup_voice/1 — and one lifecycle, so they sweep uniformly.
 %%
@@ -4453,8 +4344,7 @@ daemon_call(SockPath, Command) ->
 %% invisible to `state`, so it played until the BEAM was restarted. See
 %% triggerfish/docs/RIG-ISSUES-2026-08-07.md #1.
 voice_trees() ->
-    [balistes_voice_sup,
-     repetitor_voice_sup].
+    [repetitor_voice_sup].
 
 %% Terminate every voice under one tree.
 %%
